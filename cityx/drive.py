@@ -1,0 +1,161 @@
+"""Where finished files go: Google Drive (via rclone, free & open source) or any folder on this PC.
+
+Google Drive uses rclone with the 'drive.file' permission: the app can only see and change files it created itself —
+never the rest of your Drive. Your sign-in token is stored in this app's own settings folder."""
+from __future__ import annotations
+
+import io
+import json
+
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+RCLONE_ZIP = "https://downloads.rclone.org/rclone-current-windows-amd64.zip"
+REMOTE = "gdrive"
+_PCT = re.compile(r"Transferred:\s+[\d.]+\s*\w*\s*/\s*[\d.]+\s*\w*,\s*(\d+)%")
+
+
+class FolderDestination:
+    """Any folder on this PC — including G:\\My Drive if you use Google Drive for Desktop."""
+    kind = "folder"
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def describe(self):
+        return str(self.root)
+
+    def put_dir(self, local: Path, rel: str, progress=None, log=print):
+        dest = self.root / rel
+        files = [p for p in Path(local).rglob("*") if p.is_file()]
+        for i, p in enumerate(files, 1):
+            target = dest / p.relative_to(local)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(target))
+            if progress and (i % 20 == 0 or i == len(files)):
+                progress(i / len(files))
+        shutil.rmtree(local, ignore_errors=True)
+        return len(files)
+
+    def put_file(self, local: Path, rel_path: str, log=print):
+        target = self.root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(local, target)
+
+
+class Rclone:
+    def __init__(self, app_dir: Path, exe: str | None = None):
+        self.app_dir = Path(app_dir)
+        self.conf = self.app_dir / "rclone.conf"
+        self.exe = exe or self._find()
+
+    def _find(self):
+        local = self.app_dir / "bin" / ("rclone.exe" if sys.platform == "win32" else "rclone")
+        if local.exists():
+            return str(local)
+        return shutil.which("rclone")
+
+    def ensure(self, log=print) -> bool:
+        """Make sure rclone is available (downloads the official Windows build once, ~20 MB)."""
+        if self.exe and Path(self.exe).exists() or (self.exe and shutil.which(self.exe)):
+            return True
+        if sys.platform != "win32":
+            log("rclone isn't installed (on Windows the app downloads it automatically).")
+            return False
+        log("Downloading rclone (free Google Drive connector, ~20 MB, one time)…")
+        data = urllib.request.urlopen(urllib.request.Request(RCLONE_ZIP, headers={"User-Agent": "CityAssetExtractor"}),
+                                      timeout=120).read()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            member = next(n for n in z.namelist() if n.lower().endswith("/rclone.exe"))
+            target = self.app_dir / "bin" / "rclone.exe"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(member))
+        self.exe = str(target)
+        return True
+
+    def run(self, *args, timeout=None, capture=True):
+        cmd = [self.exe, *args, "--config", str(self.conf)]
+        return subprocess.run(cmd, capture_output=capture, text=True, timeout=timeout, creationflags=NO_WINDOW,
+                              encoding="utf-8", errors="replace")
+
+    def connected(self) -> bool:
+        if not self.exe or not self.conf.exists():
+            return False
+        r = self.run("listremotes", timeout=30)
+        return r.returncode == 0 and f"{REMOTE}:" in r.stdout
+
+    def connect(self, log=print) -> bool:
+        """Opens your browser to sign in to Google, then saves the connection."""
+        if not self.ensure(log):
+            return False
+        log("Opening your browser — sign in to Google and click Allow…")
+        r = self.run("authorize", "drive", json.dumps({"scope": "drive.file"}), timeout=600)
+        out = (r.stdout or "") + (r.stderr or "")
+        m = re.search(r"--->\s*(\{.*?\})\s*<---", out, re.S)
+        if r.returncode != 0 or not m:
+            log("Google sign-in didn't finish: " + out.strip()[-300:])
+            return False
+        token = m.group(1).strip()
+        self.app_dir.mkdir(parents=True, exist_ok=True)
+        r = self.run("config", "create", REMOTE, "drive", "scope=drive.file", f"token={token}",
+                     "--non-interactive", timeout=60)
+        if r.returncode != 0:
+            log("Couldn't save the Drive connection: " + (r.stderr or r.stdout).strip()[-300:])
+            return False
+        ok = self.run("lsd", f"{REMOTE}:", timeout=60).returncode == 0
+        log("Google Drive connected ✓" if ok else "Connected, but Drive didn't answer yet — try again in a minute.")
+        return ok
+
+    def disconnect(self):
+        if self.exe and self.conf.exists():
+            self.run("config", "delete", REMOTE, timeout=30)
+
+
+class DriveDestination:
+    kind = "drive"
+
+    def __init__(self, rclone: Rclone, folder: str):
+        self.rc = rclone
+        self.folder = folder.strip("/\\") or "CityAssetDataset"
+
+    def describe(self):
+        return f"Google Drive › {self.folder}"
+
+    def _remote(self, rel):
+        rel = str(rel).replace("\\", "/").strip("/")
+        return f"{REMOTE}:{self.folder}/{rel}" if rel else f"{REMOTE}:{self.folder}"
+
+    def put_dir(self, local: Path, rel: str, progress=None, log=print):
+        """Uploads a folder and deletes the local copy as each file lands (rclone move)."""
+        n = sum(1 for p in Path(local).rglob("*") if p.is_file())
+        if not n:
+            shutil.rmtree(local, ignore_errors=True)
+            return 0
+        cmd = [self.rc.exe, "move", str(local), self._remote(rel), "--config", str(self.rc.conf),
+               "--transfers", "4", "--checkers", "8", "--stats", "2s", "--stats-one-line", "-v",
+               "--delete-empty-src-dirs", "--retries", "5", "--low-level-retries", "20"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
+        tail = []
+        for line in proc.stdout:
+            m = _PCT.search(line)
+            if m and progress:
+                progress(int(m.group(1)) / 100)
+            if "ERROR" in line:
+                tail.append(line.strip())
+        proc.wait()
+        if proc.returncode != 0:
+            raise RuntimeError("Upload to Google Drive failed: " + " | ".join(tail[-3:])[:400])
+        shutil.rmtree(local, ignore_errors=True)
+        return n
+
+    def put_file(self, local: Path, rel_path: str, log=print):
+        r = self.rc.run("copyto", str(local), self._remote(rel_path), "--retries", "5", timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError("Upload failed: " + (r.stderr or "").strip()[-300:])

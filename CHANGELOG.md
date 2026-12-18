@@ -1,0 +1,9 @@
+# Changelog
+
+## 1.0.0
+- First release: Unity game → textured GLB models + manifest (bbox x/y/z, textures, origin shift).
+- Prefab and scene layout data: hierarchy, sub-prop local positions, footprints, colliders.
+- Free static-mesh separation (cuts Unity's "Combined Mesh" back into separate objects).
+- Saves straight to Google Drive (drive.file permission only) or a folder, one batch at a time; stop and resume.
+- Step-by-step command-line scripts (01_inspect, 02_extract, convert_to_glb for headless Blender).
+- One-click Windows installer and in-app updates.

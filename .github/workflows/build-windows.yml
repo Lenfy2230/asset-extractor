@@ -1,0 +1,50 @@
+name: Build Windows installer
+
+# Runs whenever a new version is published (cityx/version.py changes), or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths: ["cityx/version.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path cityx/version.py -Pattern '"([0-9.]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build installer (private Python + all add-ons + smoke test)
+        shell: pwsh
+        run: ./installer/build.ps1 -Version ${{ steps.v.outputs.version }}
+
+      - name: Release notes
+        shell: pwsh
+        run: |
+          $notes = @"
+          **Windows: download ``CityAssetExtractorSetup.exe`` below and double-click it.** No Python or admin rights needed. It adds City Asset Extractor to your Start menu and keeps itself up to date. For GLB conversion, also install [Blender](https://www.blender.org/download/) (free).
+
+          "@
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, "(?ms)^## ${{ steps.v.outputs.version }}\s*(.*?)(?=^## |\z)")
+          if ($m.Success) { $notes += "### What's new`n" + $m.Groups[1].Value }
+          Set-Content -Path dist/notes.md -Value $notes -Encoding utf8
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: City Asset Extractor v${{ steps.v.outputs.version }}
+          body_path: dist/notes.md
+          files: dist/CityAssetExtractorSetup.exe
+          make_latest: true
