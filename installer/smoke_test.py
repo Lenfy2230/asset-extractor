@@ -3,6 +3,11 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+for _s in (sys.stdout, sys.stderr):          # Windows consoles/pipes default to cp1252; never crash on a name
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 app_dir = sys.argv[1]
 sys.path.insert(0, app_dir)

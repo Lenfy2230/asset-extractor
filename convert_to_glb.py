@@ -27,6 +27,11 @@ import re
 import sys
 import time
 from pathlib import Path
+for _s in (sys.stdout, sys.stderr):          # Windows consoles/pipes default to cp1252; never crash on a name
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 import bpy
 from mathutils import Vector
