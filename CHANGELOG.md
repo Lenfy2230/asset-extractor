@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.1
+- Fixed Google Drive sign-in with current rclone versions ("illegal base64 data" error before the browser opened).
+
 ## 1.0.0
 - First release: Unity game → textured GLB models + manifest (bbox x/y/z, textures, origin shift).
 - Prefab and scene layout data: hierarchy, sub-prop local positions, footprints, colliders.

@@ -5,6 +5,7 @@ never the rest of your Drive. Your sign-in token is stored in this app's own set
 from __future__ import annotations
 
 import io
+import base64
 import json
 
 import re
@@ -18,6 +19,34 @@ from pathlib import Path
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 RCLONE_ZIP = "https://downloads.rclone.org/rclone-current-windows-amd64.zip"
 REMOTE = "gdrive"
+
+
+def authorize_blob(options: dict) -> str:
+    """rclone authorize wants its options as unpadded base64 JSON (e.g. eyJzY29wZSI6ImRyaXZlIn0 = {"scope":"drive"})."""
+    raw = json.dumps(options, separators=(",", ":")).encode()
+    return base64.b64encode(raw).decode().rstrip("=")
+
+
+def parse_authorize_output(out: str):
+    """The token JSON from `rclone authorize` output. Old rclone prints the token JSON between ---> and <---;
+    rclone 1.59+ prints an unpadded base64 blob of {"token": "<token JSON>", ...} there instead."""
+    m = re.search(r"--->\s*(.*?)\s*<---", out, re.S)
+    if not m:
+        return None
+    blob = m.group(1).strip()
+    if blob.startswith("{") and "access_token" in blob:
+        return blob
+    try:
+        data = json.loads(base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4)))
+    except Exception:
+        try:
+            data = json.loads(base64.b64decode(blob + "=" * (-len(blob) % 4)))
+        except Exception:
+            return None
+    tok = data.get("token") if isinstance(data, dict) else None
+    if isinstance(tok, dict):
+        tok = json.dumps(tok, separators=(",", ":"))
+    return tok if tok and "access_token" in tok else None
 _PCT = re.compile(r"Transferred:\s+[\d.]+\s*\w*\s*/\s*[\d.]+\s*\w*,\s*(\d+)%")
 
 
@@ -95,13 +124,12 @@ class Rclone:
         if not self.ensure(log):
             return False
         log("Opening your browser — sign in to Google and click Allow…")
-        r = self.run("authorize", "drive", json.dumps({"scope": "drive.file"}), timeout=600)
+        r = self.run("authorize", "drive", authorize_blob({"scope": "drive.file"}), timeout=600)
         out = (r.stdout or "") + (r.stderr or "")
-        m = re.search(r"--->\s*(\{.*?\})\s*<---", out, re.S)
-        if r.returncode != 0 or not m:
+        token = parse_authorize_output(out) if r.returncode == 0 else None
+        if not token:
             log("Google sign-in didn't finish: " + out.strip()[-300:])
             return False
-        token = m.group(1).strip()
         self.app_dir.mkdir(parents=True, exist_ok=True)
         r = self.run("config", "create", REMOTE, "drive", "scope=drive.file", f"token={token}",
                      "--non-interactive", timeout=60)
