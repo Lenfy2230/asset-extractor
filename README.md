@@ -23,6 +23,7 @@ The app checks GitHub once a day and shows **⟳ Update to vX** when there's a n
 1. **Game folder.** Pick the folder that contains `Citystate Metropolis_Data`, `Content` and `Modding`. The **Inspect only** button runs step 1 on its own (see below).
 2. **Save to.** Choose one:
    - **Google Drive.** Click **Connect Google Drive** and sign in through your browser. The first time, the app downloads rclone (about 20 MB) into its settings folder. The permission it requests is `drive.file`, which means it can only see files it creates and none of your other Drive files. The sign-in token is kept in `%APPDATA%\CityAssetExtractor\rclone.conf`. **Disconnect** and **Reconnect** are available at any time.
+     - If Google shows **Error 403: rate_limit_exceeded**, rclone's shared sign-in has hit Google's cap for new users. Wait a few hours, or click **Own client ID…** and create your own free client: at console.cloud.google.com, create a project, enable the *Google Drive API*, set the OAuth consent screen to External and add yourself as a test user, then create a *Desktop app* client and paste in its ID and secret.
    - **Folder on this PC.** Any folder works, for example `G:\My Drive\...` if you use Google Drive for Desktop.
 3. **What to extract.** The defaults suit a layout-generator dataset. Click **? Guide** in the app for what each option does.
 4. **▶ Start.** **■ Stop** is safe to use at any point. Pressing **Start** again picks up at the next unfinished file, and **Start over** redoes everything.

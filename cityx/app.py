@@ -36,7 +36,7 @@ def app_dir() -> Path:
 DEFAULTS = {"game_dir": "", "dest": "drive", "drive_folder": "CityAssetDataset",
             "folder": str(HOME / "Documents" / "CityAssetDataset"), "staging": "", "blender": "",
             "meshes": True, "layout": True, "separate_static": True, "copy_definitions": True, "raw_textures": False,
-            "keep_raw": False, "origin": "bottom", "auto_cm": True, "last_update_check": 0}
+            "keep_raw": False, "origin": "bottom", "auto_cm": True, "last_update_check": 0, "client_id": "", "client_secret": ""}
 
 
 def load_settings():
@@ -140,6 +140,8 @@ JSON/XML definitions) without extracting anything.</p>
 <li><b>Google Drive</b> — click <b>Connect Google Drive</b> and sign in in your browser. The app gets the
 <i>drive.file</i> permission: it can only see files it creates, never the rest of your Drive. Files go into the
 folder name you type (default <i>CityAssetDataset</i>).</li>
+<li><b>"Rate limit" error from Google?</b> rclone's built-in sign-in is shared by all its users and Google sometimes
+caps it. Wait a few hours, or click <b>Own client ID…</b> and follow the 5-minute steps to use your own free one.</li>
 <li><b>Folder on this PC</b> — any folder, e.g. <code>G:\\My Drive\\…</code> if you use Google Drive for Desktop.</li></ul>
 <h3>3 · What to extract</h3><ul>
 <li><b>Meshes → GLB</b> needs <b>Blender</b> (free, blender.org). The app finds it automatically; otherwise pick blender.exe.</li>
@@ -280,7 +282,13 @@ class MainWindow(QMainWindow):
         self.drive_folder = tip(QLineEdit(), "Folder in your Google Drive (created if missing).")
         g.addWidget(self.rb_drive, 0, 0)
         g.addWidget(self.connect_btn, 0, 1)
-        g.addWidget(self.drive_status, 0, 2)
+        self.own_btn = tip(QPushButton("Own client ID…"), "Use your own free Google client ID — fixes "
+                           "\"rate limit\" sign-in errors from rclone's shared one.")
+        self.own_btn.clicked.connect(self.edit_client_id)
+        dbox = QHBoxLayout()
+        dbox.addWidget(self.drive_status)
+        dbox.addWidget(self.own_btn)
+        g.addLayout(dbox, 0, 2)
         g.addWidget(QLabel("Drive folder:"), 0, 3)
         g.addWidget(self.drive_folder, 0, 4)
         self.folder = tip(QLineEdit(), r"Any folder — e.g. G:\My Drive\CityAssetDataset with Google Drive for Desktop.")
@@ -451,6 +459,7 @@ class MainWindow(QMainWindow):
         self.inspect_btn.setEnabled(not busy and bool(g) and Path(g).is_dir())
         self.stop_btn.setEnabled(busy)
         self.connect_btn.setEnabled(not busy and self.rb_drive.isChecked())
+        self.own_btn.setEnabled(not busy and self.rb_drive.isChecked())
 
     # ---------------- drive
     def refresh_drive_status(self):
@@ -470,8 +479,49 @@ class MainWindow(QMainWindow):
         if self.worker is not None:
             return
         self.status.setText("Connecting to Google Drive — finish signing in in your browser…")
-        self._run(lambda w: self.rclone.connect(w.log.emit), on_done=lambda r: (self.refresh_drive_status(),
+        cid, sec = self.s.get("client_id", ""), self.s.get("client_secret", "")
+        self._run(lambda w: self.rclone.connect(w.log.emit, cid, sec, w.stop_event), on_done=lambda r: (self.refresh_drive_status(),
                   self.status.setText("Google Drive connected." if r else "Google Drive not connected — see the log.")))
+
+    def edit_client_id(self):
+        d = QDialog(self)
+        d.setWindowTitle("Your own Google client ID")
+        d.resize(620, 0)
+        lay = QVBoxLayout(d)
+        info = QLabel(
+            "Optional. rclone's built-in Google sign-in is shared by everyone and sometimes hits Google's "
+            "rate limit. Your own client ID is free and only used by you.<br><br>"
+            "<b>One-time setup (≈5 min)</b> at <a href='https://console.cloud.google.com/'>console.cloud.google.com</a>:"
+            "<ol><li>Create a project (any name).</li>"
+            "<li>APIs &amp; Services → Library → enable <b>Google Drive API</b>.</li>"
+            "<li>Google Auth Platform (OAuth consent screen) → <b>External</b>, fill in app name + your email; "
+            "under <b>Audience</b> add yourself as a <b>test user</b>.</li>"
+            "<li>Clients → Create client → <b>Desktop app</b> → copy the Client ID and Client secret here.</li></ol>"
+            "Then click <b>Reconnect</b>. Leave both empty to use rclone's shared sign-in.")
+        info.setWordWrap(True)
+        info.setOpenExternalLinks(True)
+        info.setTextFormat(Qt.RichText)
+        lay.addWidget(info)
+        cid = QLineEdit(self.s.get("client_id", ""))
+        cid.setPlaceholderText("…apps.googleusercontent.com")
+        sec = QLineEdit(self.s.get("client_secret", ""))
+        sec.setEchoMode(QLineEdit.Password)
+        sec.setPlaceholderText("GOCSPX-…")
+        grid = QGridLayout()
+        grid.addWidget(QLabel("Client ID:"), 0, 0)
+        grid.addWidget(cid, 0, 1)
+        grid.addWidget(QLabel("Client secret:"), 1, 0)
+        grid.addWidget(sec, 1, 1)
+        lay.addLayout(grid)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        if d.exec() == QDialog.Accepted:
+            self.s["client_id"], self.s["client_secret"] = cid.text().strip(), sec.text().strip()
+            self._collect()
+            self.append("Own client ID saved — click Connect / Reconnect." if self.s["client_id"]
+                        else "Using rclone's shared Google sign-in.")
 
     # ---------------- run
     def _run(self, fn, on_done=None):

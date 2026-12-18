@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -119,19 +120,46 @@ class Rclone:
         r = self.run("listremotes", timeout=30)
         return r.returncode == 0 and f"{REMOTE}:" in r.stdout
 
-    def connect(self, log=print) -> bool:
-        """Opens your browser to sign in to Google, then saves the connection."""
+    def _authorize(self, blob, stop=None, timeout=600):
+        """Runs `rclone authorize`, which opens the browser and waits for Google. Stoppable."""
+        cmd = [self.exe, "authorize", "drive", blob, "--config", str(self.conf)]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
+        t0 = time.time()
+        while proc.poll() is None:
+            if (stop is not None and stop.is_set()) or time.time() - t0 > timeout:
+                proc.kill()
+                proc.wait()
+                return None, "cancelled" if stop is not None and stop.is_set() else "timed out"
+            time.sleep(0.3)
+        return proc.returncode, proc.stdout.read() if proc.stdout else ""
+
+    def connect(self, log=print, client_id="", client_secret="", stop=None) -> bool:
+        """Opens your browser to sign in to Google, then saves the connection.
+        client_id/secret: your own Google OAuth client (avoids rclone's shared sign-in quota)."""
         if not self.ensure(log):
             return False
-        log("Opening your browser — sign in to Google and click Allow…")
-        r = self.run("authorize", "drive", authorize_blob({"scope": "drive.file"}), timeout=600)
-        out = (r.stdout or "") + (r.stderr or "")
-        token = parse_authorize_output(out) if r.returncode == 0 else None
+        opts = {"scope": "drive.file"}
+        if client_id and client_secret:
+            opts.update(client_id=client_id.strip(), client_secret=client_secret.strip())
+            log("Using your own Google client ID.")
+        log("Opening your browser — sign in to Google and click Allow… (Stop cancels)")
+        code, out = self._authorize(authorize_blob(opts), stop)
+        token = parse_authorize_output(out) if code == 0 else None
         if not token:
-            log("Google sign-in didn't finish: " + out.strip()[-300:])
+            if code is None:
+                log(f"Google sign-in {out}.")
+            else:
+                log("Google sign-in didn't finish: " + out.strip()[-300:])
+            log("If Google said \"rate limit\" (Error 403: rate_limit_exceeded), rclone's shared sign-in is busy: "
+                "wait a few hours, or use your own Google client ID (button next to Connect, steps in the Guide), "
+                "or save to a Google Drive for Desktop folder instead.")
             return False
         self.app_dir.mkdir(parents=True, exist_ok=True)
-        r = self.run("config", "create", REMOTE, "drive", "scope=drive.file", f"token={token}",
+        extra = ([f"client_id={opts['client_id']}", f"client_secret={opts['client_secret']}"]
+                 if "client_id" in opts else [])
+        self.run("config", "delete", REMOTE, timeout=30)
+        r = self.run("config", "create", REMOTE, "drive", "scope=drive.file", *extra, f"token={token}",
                      "--non-interactive", timeout=60)
         if r.returncode != 0:
             log("Couldn't save the Drive connection: " + (r.stderr or r.stdout).strip()[-300:])

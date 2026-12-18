@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+- "Own client ID…" option: sign in to Google Drive with your own free Google client, avoiding rclone's shared sign-in rate limit (Error 403: rate_limit_exceeded).
+- Stop now cancels a Google sign-in that's waiting.
+
 ## 1.0.1
 - Fixed Google Drive sign-in with current rclone versions ("illegal base64 data" error before the browser opened).
 
