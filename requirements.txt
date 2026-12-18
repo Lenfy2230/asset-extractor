@@ -1,2 +1,4 @@
 PySide6-Essentials>=6.6
 UnityPy>=1.20
+numpy
+Pillow
