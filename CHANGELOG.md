@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+- Connect now clears a Google sign-in left waiting in the background ("Only one usage of each socket address" / port 53682 error).
+- Clearer sign-in error messages.
+
 ## 1.0.2
 - "Own client ID…" option: sign in to Google Drive with your own free Google client, avoiding rclone's shared sign-in rate limit (Error 403: rate_limit_exceeded).
 - Stop now cancels a Google sign-in that's waiting.

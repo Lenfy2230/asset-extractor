@@ -122,6 +122,7 @@ class Rclone:
 
     def _authorize(self, blob, stop=None, timeout=600):
         """Runs `rclone authorize`, which opens the browser and waits for Google. Stoppable."""
+        self.kill_stale_authorize()
         cmd = [self.exe, "authorize", "drive", blob, "--config", str(self.conf)]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
@@ -133,6 +134,22 @@ class Rclone:
                 return None, "cancelled" if stop is not None and stop.is_set() else "timed out"
             time.sleep(0.3)
         return proc.returncode, proc.stdout.read() if proc.stdout else ""
+
+    def kill_stale_authorize(self):
+        """A sign-in left waiting (e.g. from before an update or a crash) keeps port 53682 busy and makes every
+        new sign-in fail. Ends only *this app's* rclone authorize processes."""
+        if sys.platform != "win32" or not self.exe:
+            return
+        exe = str(Path(self.exe).resolve()).replace("'", "''")
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='rclone.exe'\" | "
+              f"Where-Object {{ $_.ExecutablePath -eq '{exe}' -and $_.CommandLine -like '*authorize*' }} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           timeout=30, creationflags=NO_WINDOW)
+        except Exception:
+            pass
+        time.sleep(0.5)
 
     def connect(self, log=print, client_id="", client_secret="", stop=None) -> bool:
         """Opens your browser to sign in to Google, then saves the connection.
@@ -150,7 +167,12 @@ class Rclone:
             if code is None:
                 log(f"Google sign-in {out}.")
             else:
-                log("Google sign-in didn't finish: " + out.strip()[-300:])
+                errs = [ln.split("NOTICE:", 1)[-1].strip() for ln in out.splitlines()
+                        if "Fatal error" in ln or "ERROR" in ln or "Failed" in ln]
+                log("Google sign-in didn't finish: " + (errs[-1] if errs else out.strip()[-300:]))
+                if "53682" in out:
+                    log("Another sign-in is still waiting in the background. Close it (Task Manager → rclone.exe → "
+                        "End task) and click Connect again.")
             log("If Google said \"rate limit\" (Error 403: rate_limit_exceeded), rclone's shared sign-in is busy: "
                 "wait a few hours, or use your own Google client ID (button next to Connect, steps in the Guide), "
                 "or save to a Google Drive for Desktop folder instead.")
