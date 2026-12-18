@@ -28,7 +28,10 @@ Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile (Join-Path $en
 if ($LASTEXITCODE -ne 0) { throw "get-pip failed" }
 
 Write-Host "== Add-ons"
-& "$Py\python.exe" -m pip install --no-warn-script-location --disable-pip-version-check -r (Join-Path $Root "requirements.txt")
+# some add-ons (e.g. UnityPy's tpk_ar) ship only as source; the embedded Python can't build them in an isolated env
+& "$Py\python.exe" -m pip install --no-warn-script-location --disable-pip-version-check setuptools wheel
+if ($LASTEXITCODE -ne 0) { throw "pip install setuptools failed" }
+& "$Py\python.exe" -m pip install --no-warn-script-location --disable-pip-version-check --no-build-isolation -r (Join-Path $Root "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 Write-Host "== App files"
